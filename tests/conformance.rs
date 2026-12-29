@@ -124,6 +124,78 @@ fn guardian_alias_vocabulary_aligns_with_spec_routes() {
 }
 
 #[test]
+fn descriptor_bits_must_cohere_with_arch_and_aliases() {
+    // Bits coherence, checked after unknown-format and before
+    // route/wrong-arch: x86_64/aarch64 require 64, i386/arm 32,
+    // DOS (mz-dos/com) on none/i386 16, other 32/64 only, and any
+    // other bits — including 0 for a known format/arch — deny as
+    // unsupported-arch. Widths implied by alias spellings (elf64,
+    // pe32+, mach-o32, i8086, ...) must agree too.
+    check(&[
+        // Incoherent bits on otherwise routable descriptors.
+        ("elf", "x86_64", 32, Route::Deny, "unsupported-arch"),
+        ("elf", "x86_64", 0, Route::Deny, "unsupported-arch"),
+        ("elf", "i386", 64, Route::Deny, "unsupported-arch"),
+        ("elf", "i386", 16, Route::Deny, "unsupported-arch"),
+        ("pe", "x86_64", 32, Route::Deny, "unsupported-arch"),
+        ("pe", "i386", 64, Route::Deny, "unsupported-arch"),
+        ("pe", "i386", 0, Route::Deny, "unsupported-arch"),
+        ("macho", "x86_64", 0, Route::Deny, "unsupported-arch"),
+        ("macho", "i386", 64, Route::Deny, "unsupported-arch"),
+        // Bits before wrong-arch: incoherent foreign arch denies,
+        // it does not defer to vm-later.
+        ("elf", "aarch64", 32, Route::Deny, "unsupported-arch"),
+        ("pe", "arm", 64, Route::Deny, "unsupported-arch"),
+        ("macho", "arm", 64, Route::Deny, "unsupported-arch"),
+        ("elf", "other", 16, Route::Deny, "unsupported-arch"),
+        ("elf", "other", 0, Route::Deny, "unsupported-arch"),
+        ("elf", "other", 128, Route::Deny, "unsupported-arch"),
+        // Coherent foreign arch still defers: other allows 32/64.
+        ("elf", "other", 32, Route::VmLater, "wrong-arch"),
+        // DOS requires 16 on none/i386 (i386 is not 32 here).
+        ("mz-dos", "i386", 16, Route::Dos, "dos-binary"),
+        ("mz-dos", "none", 32, Route::Deny, "unsupported-arch"),
+        ("mz-dos", "none", 0, Route::Deny, "unsupported-arch"),
+        ("mz-dos", "i386", 32, Route::Deny, "unsupported-arch"),
+        ("com", "none", 64, Route::Deny, "unsupported-arch"),
+        ("com", "i386", 32, Route::Deny, "unsupported-arch"),
+        // i8086 implies 16 even though it canonicalises to none.
+        ("mz", "i8086", 32, Route::Deny, "unsupported-arch"),
+        ("com", "i8086", 0, Route::Deny, "unsupported-arch"),
+        ("elf", "i8086", 16, Route::Deny, "unsupported-arch"),
+        ("elf", "i8086", 64, Route::Deny, "unsupported-arch"),
+        // Unknown format first: bits never turn it into another
+        // verdict, coherent (0) or not.
+        ("unknown", "none", 64, Route::Deny, "unknown-format"),
+        ("unknown", "x86_64", 32, Route::Deny, "unknown-format"),
+        ("malformed", "x86_64", 64, Route::Deny, "unknown-format"),
+        // Format aliases implying width must agree with bits/arch.
+        ("elf64", "x86_64", 64, Route::Native, "native-elf"),
+        ("elf64", "i386", 32, Route::Deny, "unsupported-arch"),
+        ("elf32", "i386", 32, Route::Native, "native-elf"),
+        ("elf32", "x86_64", 64, Route::Deny, "unsupported-arch"),
+        ("pe32+", "x86_64", 64, Route::Wine, "windows-pe"),
+        ("pe32+", "i386", 32, Route::Deny, "unsupported-arch"),
+        ("pe32", "i386", 32, Route::Wine, "windows-pe"),
+        ("pe32", "x86_64", 64, Route::Deny, "unsupported-arch"),
+        ("mach-o64", "x86_64", 64, Route::Darling, "macos-macho"),
+        ("mach-o32", "i386", 32, Route::Darling, "macos-macho"),
+        ("mach-o32", "x86_64", 64, Route::Deny, "unsupported-arch"),
+        ("mach-o64", "aarch64", 64, Route::VmLater, "wrong-arch"),
+        ("mach-o32", "aarch64", 64, Route::Deny, "unsupported-arch"),
+        ("elf64", "aarch64", 32, Route::Deny, "unsupported-arch"),
+        ("elf32", "arm", 32, Route::VmLater, "wrong-arch"),
+        // Fat/fat64 name the slice-table width, not the slice's
+        // arch width, and pe-other implies no width: the arch
+        // alone carries bits for these spellings.
+        ("mach-o-fat", "x86_64", 64, Route::Darling, "macos-macho"),
+        ("mach-o-fat64", "i386", 32, Route::Darling, "macos-macho"),
+        ("pe-other", "x86_64", 64, Route::Wine, "windows-pe"),
+        ("pe-other", "x86_64", 32, Route::Deny, "unsupported-arch"),
+    ]);
+}
+
+#[test]
 fn qemu_and_wasm_are_never_routed_or_approvable() {
     // AI-SPEC §§4-6: qemu/wasm are documented later engines only.
     // No descriptor naming them — as format or arch — may produce a
@@ -132,27 +204,49 @@ fn qemu_and_wasm_are_never_routed_or_approvable() {
     // allows/warns some qemu/wasm requests; §5 says a request naming
     // them is not approvable yet. Router side: always deny.
     for format in ["qemu", "wasm"] {
-        for arch in [
-            "x86_64", "amd64", "i386", "aarch64", "arm64", "arm", "wasm32", "wasm64", "none",
+        for (arch, bits) in [
+            ("x86_64", 64),
+            ("amd64", 64),
+            ("i386", 32),
+            ("aarch64", 64),
+            ("arm64", 64),
+            ("arm", 32),
+            ("wasm32", 32),
+            ("wasm64", 64),
+            ("none", 0),
         ] {
-            let d = route_descriptor(format, arch, 64);
+            let d = route_descriptor(format, arch, bits);
             assert_eq!(d.route, Route::Deny, "{format}/{arch}");
             assert_eq!(d.reason_code, ReasonCode::UnknownFormat);
             assert!(!d.route.is_routable(), "{format}/{arch}");
         }
     }
-    for format in ["elf", "pe", "macho", "mz-dos", "com", "unknown"] {
+    for (format, bits) in [
+        ("elf", 64),
+        ("pe", 64),
+        ("macho", 64),
+        ("mz-dos", 16),
+        ("com", 16),
+        ("unknown", 0),
+    ] {
         for arch in ["qemu", "wasm", "wasm32", "wasm64", "riscv64"] {
-            let d = route_descriptor(format, arch, 64);
+            let d = route_descriptor(format, arch, bits);
             assert_eq!(d.route, Route::Deny, "{format}/{arch}");
             assert!(!d.route.is_routable(), "{format}/{arch}");
         }
     }
-    // Exhaustive spec-vocabulary sweep: the route set is exactly the
-    // six §4 names, and routable is exactly the four current engines.
+    // Exhaustive spec-vocabulary sweep (bits coherent with the arch,
+    // DOS i386/none at 16): the route set is exactly the six §4
+    // names, and routable is exactly the four current engines.
     for format in ["elf", "pe", "macho", "mz-dos", "com", "unknown"] {
         for arch in ["x86_64", "i386", "aarch64", "arm", "other", "none"] {
-            let d = route_descriptor(format, arch, 64);
+            let bits = match (format, arch) {
+                ("unknown", _) | (_, "none") if !matches!(format, "mz-dos" | "com") => 0,
+                ("mz-dos" | "com", "none" | "i386") => 16,
+                (_, "i386" | "arm") => 32,
+                _ => 64,
+            };
+            let d = route_descriptor(format, arch, bits);
             assert_ne!(d.route.as_str(), "qemu", "{format}/{arch}");
             assert_ne!(d.route.as_str(), "wasm", "{format}/{arch}");
             if d.route.is_routable() {

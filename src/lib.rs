@@ -229,56 +229,131 @@ pub struct Decision {
     pub reason_code: ReasonCode,
 }
 
-/// Normalise a descriptor format alias to its §4 name, if known.
-/// Guardian/engine spellings: `mz`, `mach-o`. Detailed header names
-/// (`elf64`, `pe32+`, `dos-mz`, ...) are accepted too.
-fn canonical_format(f: &str) -> Option<&'static str> {
+/// Normalise a descriptor format alias to its §4 name, if known,
+/// retaining any width the alias itself implies. Guardian/engine
+/// spellings: `mz`, `mach-o`. Detailed header names (`elf64`,
+/// `pe32+`, `dos-mz`, ...) are accepted too, and their implied bits
+/// must agree with the descriptor bits (see [`route_descriptor`]).
+/// `mach-o-fat`/`mach-o-fat64` imply no bits: the fat/fat64 name
+/// describes the slice-table entry width, not the selected slice's
+/// arch width (a fat binary can carry an x86_64 slice, a fat64 an
+/// i386 one — the sniffer reports the slice's bits). `pe-other`
+/// likewise implies no width: its optional-header magic is neither
+/// PE32 nor PE32+, so the arch alone carries the width.
+fn canonical_format(f: &str) -> Option<(&'static str, Option<u8>)> {
     Some(match f {
-        "elf" | "elf64" | "elf32" => "elf",
-        "pe" | "pe32+" | "pe32" | "pe-other" => "pe",
-        "macho" | "mach-o" | "mach-o64" | "mach-o32" | "mach-o-fat" | "mach-o-fat64" => "macho",
-        "mz-dos" | "mz" | "dos-mz" => "mz-dos",
-        "com" => "com",
-        "unknown" | "malformed" => "unknown",
+        "elf" => ("elf", None),
+        "elf64" => ("elf", Some(64)),
+        "elf32" => ("elf", Some(32)),
+        "pe" | "pe-other" => ("pe", None),
+        "pe32+" => ("pe", Some(64)),
+        "pe32" => ("pe", Some(32)),
+        "macho" | "mach-o" | "mach-o-fat" | "mach-o-fat64" => ("macho", None),
+        "mach-o64" => ("macho", Some(64)),
+        "mach-o32" => ("macho", Some(32)),
+        "mz-dos" | "mz" | "dos-mz" => ("mz-dos", Some(16)),
+        "com" => ("com", Some(16)),
+        "unknown" | "malformed" => ("unknown", None),
         _ => return None,
     })
 }
 
-/// Normalise a descriptor arch alias to its §4 name, if known.
-/// `i8086` is DOS 16-bit x86: spec arch `none` (bits carry the 16).
-fn canonical_arch(a: &str) -> Option<&'static str> {
+/// Normalise a descriptor arch alias to its §4 name, if known,
+/// retaining any width the alias itself implies. `i8086` is DOS
+/// 16-bit x86: spec arch `none`, but the alias implies 16 bits and
+/// the descriptor bits must agree.
+fn canonical_arch(a: &str) -> Option<(&'static str, Option<u8>)> {
     Some(match a {
-        "x86_64" | "amd64" => "x86_64",
-        "i386" | "x86" => "i386",
-        "aarch64" | "arm64" => "aarch64",
-        "arm" => "arm",
-        "other" => "other",
-        "none" | "unknown" | "i8086" => "none",
+        "x86_64" | "amd64" => ("x86_64", None),
+        "i386" | "x86" => ("i386", None),
+        "aarch64" | "arm64" => ("aarch64", None),
+        "arm" => ("arm", None),
+        "other" => ("other", None),
+        "none" | "unknown" => ("none", None),
+        "i8086" => ("none", Some(16)),
         _ => return None,
     })
+}
+
+/// Bits coherence: the descriptor bits must match the arch, and any
+/// width implied by the format/arch alias spellings. `x86_64` and
+/// `aarch64` require 64; `i386` and `arm` require 32, except DOS
+/// (`mz-dos`/`com`) on `none`/`i386`, which requires 16; `other`
+/// allows 32 or 64 only; `none` outside DOS has no coherent bits.
+/// Anything else — including 0 for a known format/arch — is
+/// incoherent and denies as `unsupported-arch`.
+fn bits_coherent(
+    format: &str,
+    arch: &str,
+    format_bits: Option<u8>,
+    arch_bits: Option<u8>,
+    bits: u8,
+) -> bool {
+    if matches!(format_bits, Some(b) if b != bits) {
+        return false;
+    }
+    if matches!(arch_bits, Some(b) if b != bits) {
+        return false;
+    }
+    match arch {
+        "x86_64" | "aarch64" => bits == 64,
+        "i386" if matches!(format, "mz-dos" | "com") => bits == 16,
+        "i386" | "arm" => bits == 32,
+        "other" => matches!(bits, 32 | 64),
+        "none" => matches!(format, "mz-dos" | "com") && bits == 16,
+        _ => false,
+    }
 }
 
 /// The AI-SPEC §4 router as a pure function over descriptor strings.
-/// Rules in order: elf/pe/macho on x86_64|i386 route native/wine
+/// Checks in order: unknown format (or unrecognised vocab) denies as
+/// `unknown-format` first — a coherent unknown descriptor is
+/// `unknown`/`none`/0, but the verdict does not wait on bits; then
+/// bits coherence (see `bits_coherent`, incl. widths implied by
+/// aliases like `elf64`, `pe32+`, `mach-o32`, `i8086`), incoherent
+/// bits denying as `unsupported-arch` before any route is considered
+/// (so `elf`/`aarch64`/32 denies, it is not `vm-later`); then the
+/// route rules: elf/pe/macho on x86_64|i386 route native/wine
 /// (i386 PE via WoW64)/darling; `mz`/`mz-dos`/`com` on
 /// i8086|i386|none route dos; known format on aarch64|arm|other
 /// (incl. Mach-O arm64) is `vm-later`/`wrong-arch` — denied now,
-/// never routable; unknown format denies; anything inconsistent
-/// denies as `unsupported-arch`. Unrecognised vocab denies too:
-/// the router never guesses an engine.
+/// never routable; anything else inconsistent denies as
+/// `unsupported-arch`. The router never guesses an engine.
 pub fn route_descriptor(format: &str, arch: &str, bits: u8) -> Decision {
-    let (format, arch) = match (canonical_format(format), canonical_arch(arch)) {
-        (Some(f), Some(a)) => (f, a),
-        (f, a) => {
-            return Decision {
-                format: f.unwrap_or("unknown"),
-                arch: a.unwrap_or("none"),
-                bits,
-                route: Route::Deny,
-                reason_code: ReasonCode::UnknownFormat,
+    let ((format, format_bits), (arch, arch_bits)) =
+        match (canonical_format(format), canonical_arch(arch)) {
+            (Some(f), Some(a)) => (f, a),
+            (f, a) => {
+                return Decision {
+                    format: f.map_or("unknown", |(name, _)| name),
+                    arch: a.map_or("none", |(name, _)| name),
+                    bits,
+                    route: Route::Deny,
+                    reason_code: ReasonCode::UnknownFormat,
+                }
             }
-        }
-    };
+        };
+    // Unknown format first, before bits: unknown never guesses,
+    // whatever arch/bits are claimed alongside it.
+    if format == "unknown" {
+        return Decision {
+            format,
+            arch,
+            bits,
+            route: Route::Deny,
+            reason_code: ReasonCode::UnknownFormat,
+        };
+    }
+    // Then bits coherence, before route/wrong-arch.
+    if !bits_coherent(format, arch, format_bits, arch_bits, bits) {
+        return Decision {
+            format,
+            arch,
+            bits,
+            route: Route::Deny,
+            reason_code: ReasonCode::UnsupportedArch,
+        };
+    }
     let x86 = matches!(arch, "x86_64" | "i386");
     let (route, reason_code) = match format {
         "elf" if x86 => (Route::Native, ReasonCode::NativeElf),
@@ -287,7 +362,6 @@ pub fn route_descriptor(format: &str, arch: &str, bits: u8) -> Decision {
         // DOS: arch none in spec vocab, i8086/i386 in guardian vocab
         // (both normalise to none/i386 above); x86_64 DOS is a lie.
         "mz-dos" | "com" if matches!(arch, "none" | "i386") => (Route::Dos, ReasonCode::DosBinary),
-        "unknown" => (Route::Deny, ReasonCode::UnknownFormat),
         "elf" | "pe" | "macho" if matches!(arch, "aarch64" | "arm" | "other") => {
             (Route::VmLater, ReasonCode::WrongArch)
         }

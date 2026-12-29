@@ -33,6 +33,20 @@ consulted — unknown bytes named `*.com` deny. Extension-hint
 routing for `.COM` is a written proposal only, not implemented:
 see `docs/com-extension-proposal.md`.
 
+Descriptor `bits` must cohere with the arch, checked in
+`route_descriptor` after unknown-format and before route/wrong-arch
+(so `elf`/`aarch64`/32 denies, it is not `vm-later`): `x86_64` and
+`aarch64` require 64, `i386` and `arm` require 32, DOS
+(`mz-dos`/`com`) on `none`/`i386` requires 16, `other` allows 32
+or 64 only, and a coherent `unknown` descriptor is `none`/0. Any
+other bits, including 0 for a known format/arch, deny as
+`unsupported-arch`. Widths implied by alias spellings must agree
+too (`elf64`, `pe32+`, `mach-o32`, `i8086` -> 16, DOS formats ->
+16); `mach-o-fat`/`mach-o-fat64` and `pe-other` imply no width
+(slice-table width / unknown optional-header magic), so the arch
+alone carries their bits. The byte sniffer is unaffected: it
+derives bits from the header it parsed.
+
 `qemu`/`wasm` are later engines (AI-SPEC §§4–6): no descriptor
 naming them routes, a Wasm module header denies as
 `unknown-format`, and `vm-later`/`deny` are never routable.

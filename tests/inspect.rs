@@ -361,16 +361,18 @@ fn descriptor_alias_vocab_aligns() {
 
 #[test]
 fn descriptor_inconsistent_and_unknown_vocab_deny() {
-    for (f, a) in [
-        ("elf", "none"),
-        ("pe", "none"),
-        ("macho", "none"),
-        ("mz", "aarch64"),
-        ("com", "x86_64"),
+    // Bits are the arch-coherent width where one exists; these
+    // format/arch pairings are inconsistent regardless of bits.
+    for (f, a, bits) in [
+        ("elf", "none", 0),
+        ("pe", "none", 0),
+        ("macho", "none", 0),
+        ("mz", "aarch64", 64),
+        ("com", "x86_64", 64),
     ] {
-        let d = route_descriptor(f, a, 16);
-        assert_eq!(d.route, Route::Deny, "{f}/{a}");
-        assert_eq!(d.reason_code, ReasonCode::UnsupportedArch, "{f}/{a}");
+        let d = route_descriptor(f, a, bits);
+        assert_eq!(d.route, Route::Deny, "{f}/{a}/{bits}");
+        assert_eq!(d.reason_code, ReasonCode::UnsupportedArch, "{f}/{a}/{bits}");
     }
     // Never guess an engine for vocab we do not know.
     assert_eq!(route_descriptor("wasm", "wasm32", 32).route, Route::Deny);
