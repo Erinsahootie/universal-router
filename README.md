@@ -56,8 +56,15 @@ other bits, including 0 for a known format/arch, deny as
 too (`elf64`, `pe32+`, `mach-o32`, `i8086` -> 16, DOS formats ->
 16); `mach-o-fat`/`mach-o-fat64` and `pe-other` imply no width
 (slice-table width / unknown optional-header magic), so the arch
-alone carries their bits. The byte sniffer is unaffected: it
-derives bits from the header it parsed.
+alone carries their bits. The byte sniffer derives bits from the
+header it parsed (`pe-other` from its arch, per above) and then
+reconciles with the descriptor router: header fields that
+disagree on width (ELF32 class claiming x86_64, PE32+ magic on an
+i386 machine, Mach-O32 magic with an x86_64 cputype, ...) deny as
+`unsupported-arch` instead of routing, so a sniffed verdict
+always reproduces from its own `spec_format`/`spec_arch`/`bits`
+descriptor. The parsed format/arch/bits/raw machine are kept in
+the output for diagnosis.
 
 `qemu`/`wasm` are later engines (AI-SPEC §§4–6): no descriptor
 naming them routes, a Wasm module header denies as
@@ -127,7 +134,7 @@ with the format's MIME type (`elf` -> `application/x-executable`,
 -> `application/x-mach-binary`; canonical mapping
 `mime_type_for_format`). The JSON plan lists exactly one file
 (`would-write`), marked `"dry_run":true,"writes_performed":false,
-"installable_as_is":false`. It emits **no** `mimeapps.list`
+"installable_as_is":true`. It emits **no** `mimeapps.list`
 snippet: shared files and MIME defaults are the installer's (see
 ownership table below) — a per-binary MIME default would hijack
 the whole type for one app. `deny`/`vm-later` decisions, decisions
@@ -141,19 +148,21 @@ provenance. XDG
 environment variables are not resolved — plan paths are the `~/...`
 defaults for whoever eventually applies a plan.
 
-**Open decision:** the launcher command name and argv contract are
-not settled (AI-SPEC names none). Planned `Exec` lines invoke the
-clearly-marked placeholder `universal-launcher-PLACEHOLDER-UNDECIDED`
-with the assumed shape `--route <route> -- <binary> %f`, and plans
-carry `"launcher_name_decided":false`. `Icon=`/`TryExec=` are omitted
-until the real launcher exists. Do not install a plan as-is.
+**Launcher name settled (Joel, 2026-12-30):** the launcher binary
+is `universal-launcher`, the installer `universal-installer`.
+Planned `Exec` lines invoke `universal-launcher --exec <binary>
+-- %f` (the launcher's real argv contract; `%f` rides after `--`
+as an app argument), plans carry `"launcher_name_decided":true`,
+and entries carry `TryExec=universal-launcher`. `Icon=` is still
+undecided and omitted.
 
 ## Desktop-entry ownership (router ⇄ installer, reconciled round 2)
 
 One owner per file; no duplicated or contradictory generation.
 Canonical spellings are identical in both crates (no shared crate
 yet — changing one side means changing the other, tests pin them):
-placeholder `universal-launcher-PLACEHOLDER-UNDECIDED`, shared
+launcher `universal-launcher` (settled by Joel 2026-12-30;
+installer `universal-installer`), shared
 handler `universal.desktop`, foreign MIME types
 `application/x-ms-dos-executable` (pe/mz-dos/com) +
 `application/x-mach-binary` (macho). `elf` ->
@@ -164,9 +173,9 @@ their system default.
 | File / concern | Owner | Behaviour |
 |---|---|---|
 | `~/.local/share/applications/universal-<slug>-<hash>.desktop` (per binary/route) | **router** (content only) | Dry-run plan, writes nothing; never a MIME default |
-| `~/.local/share/applications/universal.desktop` (single shared handler) | **installer** | Planned + written by `apply`; `Exec=<placeholder> %f` |
+| `~/.local/share/applications/universal.desktop` (single shared handler) | **installer** | Planned + written by `apply`; `Exec=universal-launcher --exec %f`, `TryExec=universal-launcher` |
 | `~/.local/share/mime/packages/universal.xml` | **installer** | Planned + written by `apply`; mirrors router MIME mapping (foreign only) |
 | `~/.config/mimeapps.list` defaults | **installer** | Data only (`mimeapps_defaults`, `applied:false`) + `xdg-mime default universal.desktop …` in `commands_not_run`; apply never writes/merges it, router emits no snippet |
 | Shared dirs (applications, mime/packages, containers, prefixes, config) | **installer** | Planned + created by `apply` |
-| Launcher name/argv, icon | **Joel/Erin (undecided)** | Placeholder everywhere; plans marked `installable_as_is:false`, `Icon=`/`TryExec=` omitted |
+| Launcher name/argv | **settled 2026-12-30 (Joel)** | `universal-launcher --exec <binary> -- %f` per-binary, `universal-launcher --exec %f` shared; plans `installable_as_is:true`, `TryExec=universal-launcher`; icon still undecided, `Icon=` omitted |
 

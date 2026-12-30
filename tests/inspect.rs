@@ -432,3 +432,91 @@ fn cli_usage_error_exit_1() {
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
 }
+
+// ---- sniffer/descriptor coherence -------------------------------------------
+// Header fields that disagree on width (class/magic vs machine) must
+// not produce a verdict its own spec descriptor would deny: the
+// descriptor router denies incoherent bits as unsupported-arch, so
+// the sniffer denies the lying header the same way, keeping the
+// parsed format/arch/bits for diagnosis.
+
+#[test]
+fn incoherent_width_headers_deny_instead_of_routing() {
+    let cases: Vec<(Vec<u8>, Format, Arch, u8)> = vec![
+        (elf(1, false, 62), Format::Elf32, Arch::X86_64, 32),
+        (elf(2, false, 3), Format::Elf64, Arch::I386, 64),
+        (pe(0x014c, 0x20b), Format::Pe32Plus, Arch::I386, 64),
+        (pe(0x8664, 0x10b), Format::Pe32, Arch::X86_64, 32),
+        (
+            macho_thin(false, false, CPU_X86_64),
+            Format::MachO32,
+            Arch::X86_64,
+            32,
+        ),
+        (
+            macho_thin(true, false, CPU_X86),
+            Format::MachO64,
+            Arch::I386,
+            64,
+        ),
+    ];
+    for (bytes, format, arch, bits) in cases {
+        let ins = inspect_bytes(&bytes);
+        assert_eq!((ins.format, ins.arch, ins.bits), (format, arch, bits));
+        assert_eq!(ins.route, Route::Deny, "{format}/{arch}");
+        assert_eq!(ins.reason_code, ReasonCode::UnsupportedArch);
+        assert!(!ins.is_routable());
+        assert!(ins.reason.contains("incoherent"), "{}", ins.reason);
+        assert!(ins.raw_machine.is_some(), "diagnosis kept: {ins:?}");
+        // The descriptor re-derivation now agrees with the sniffer.
+        let d = route_descriptor(ins.format.spec_str(), ins.arch.spec_str(), ins.bits);
+        assert_eq!((d.route, d.reason_code), (ins.route, ins.reason_code));
+    }
+}
+
+#[test]
+fn incoherent_foreign_headers_deny_not_vm_later() {
+    // Bits coherence is checked before wrong-arch in the descriptor
+    // router (elf/aarch64/32 denies, it is not vm-later); sniffed
+    // foreign headers with a lying width follow the same order.
+    for bytes in [
+        elf(1, false, 183),                  // elf32 + aarch64
+        pe(0xaa64, 0x10b),                   // pe32 + arm64
+        macho_thin(false, false, CPU_ARM64), // mach-o32 + arm64
+        pe(0x01f0, 0x107),                   // pe-other + other arch
+    ] {
+        let ins = inspect_bytes(&bytes);
+        assert_eq!(ins.route, Route::Deny, "{ins:?}");
+        assert_eq!(ins.reason_code, ReasonCode::UnsupportedArch, "{ins:?}");
+    }
+    // Coherent foreign headers still vm-later (denied now).
+    assert_eq!(inspect_bytes(&elf(2, false, 183)).route, Route::VmLater);
+    assert_eq!(inspect_bytes(&pe(0xaa64, 0x20b)).route, Route::VmLater);
+}
+
+#[test]
+fn pe_other_bits_come_from_arch_and_route() {
+    // Optional-header magic neither PE32 nor PE32+ (e.g. ROM image
+    // 0x107): pe-other implies no width, so the arch carries bits —
+    // never 0, which no known format/arch descriptor may carry.
+    let ins = inspect_bytes(&pe(0x8664, 0x107));
+    assert_eq!(ins.format, Format::PeOther);
+    assert_eq!(
+        (ins.arch, ins.bits, ins.route),
+        (Arch::X86_64, 64, Route::Wine)
+    );
+    let d = route_descriptor(ins.format.spec_str(), ins.arch.spec_str(), ins.bits);
+    assert_eq!(d.route, Route::Wine);
+
+    let ins = inspect_bytes(&pe(0x014c, 0x107));
+    assert_eq!(
+        (ins.arch, ins.bits, ins.route),
+        (Arch::I386, 32, Route::Wine)
+    );
+
+    let ins = inspect_bytes(&pe(0xaa64, 0x107));
+    assert_eq!(
+        (ins.arch, ins.bits, ins.route),
+        (Arch::Aarch64, 64, Route::VmLater)
+    );
+}

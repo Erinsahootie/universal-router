@@ -226,7 +226,7 @@ fn cli_inspect_com_json_and_size_refusals() {
 
 #[test]
 fn cli_desktop_entry_com_provenance_and_refusals() {
-    // Extension-sourced .COM plans (placeholder launcher intact),
+    // Extension-sourced .COM plans (settled launcher name),
     // with the provenance in both the plan JSON and the entry.
     let game = temp_fixture("notes.com", b"hello, definitely not code\n");
     let (code, json) = cli(&["desktop-entry", game.to_str().unwrap(), "--json"]);
@@ -239,7 +239,7 @@ fn cli_desktop_entry_com_provenance_and_refusals() {
         "{json}"
     );
     assert!(json.contains("\"writes_performed\":false"), "{json}");
-    assert!(json.contains("\"launcher_name_decided\":false"), "{json}");
+    assert!(json.contains("\"launcher_name_decided\":true"), "{json}");
     let _ = fs::remove_file(&game);
 
     // Deny and vm-later still refuse, whatever the filename.

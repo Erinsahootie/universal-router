@@ -48,8 +48,9 @@
 //! `.desktop` entry content, writing nothing. Shared files (dirs,
 //! the single `universal.desktop` handler, mime XML, `mimeapps.list`
 //! defaults) are universal-installer's to place/write. The launcher
-//! command in the planned `Exec` line is a clearly-marked
-//! placeholder — its real name/argv are an open decision.
+//! command in the planned `Exec` line is `universal-launcher`
+//! (settled by Joel 2026-12-30; installer is
+//! `universal-installer`).
 
 use std::fmt;
 
@@ -58,7 +59,7 @@ pub mod desktop;
 pub use desktop::{
     escape_desktop_string, escape_exec_arg, mime_type_for_format, plan_desktop_entry,
     plan_desktop_entry_with_format_source, DesktopEntryOutcome, DesktopEntryPlan, PlannedFile,
-    LAUNCHER_PLACEHOLDER, SHARED_HANDLER_FILE_NAME,
+    LAUNCHER_NAME, SHARED_HANDLER_FILE_NAME,
 };
 
 /// Largest plausible DOS `.COM` image: one 64 KiB segment minus the
@@ -1023,7 +1024,55 @@ pub fn inspect_named(file_name: Option<&str>, b: &[u8], file_size: u64) -> Inspe
     com
 }
 
+/// Reconcile a sniffed verdict with the pure descriptor router.
+///
+/// The header fields can disagree with each other: an ELF32 class
+/// claiming `e_machine` x86_64, a PE32+ optional header on an i386
+/// COFF machine, a Mach-O32 magic with an x86_64 cputype, a fat64
+/// table whose only slice is 32-bit `arm`, and so on. Each field
+/// alone would route (or `vm-later`), but the resulting
+/// `spec_format`/`spec_arch`/`bits` descriptor is incoherent and
+/// [`route_descriptor`] denies it as `unsupported-arch` — so a
+/// routable sniffed verdict would not reproduce from its own
+/// descriptor, and downstream consumers re-deriving the route
+/// (desktop planning, guardian gating) would contradict the
+/// sniffer. A lying header therefore denies here too, keeping its
+/// parsed format/arch/bits/raw machine for diagnosis.
+///
+/// `pe-other` is the one format whose width the header does not
+/// state (optional-header magic neither PE32 nor PE32+): per the
+/// descriptor contract the arch alone carries its bits, so they
+/// are derived from the arch before the coherence check instead
+/// of staying 0 (which no known format/arch may carry).
+fn cohere_inspection(mut ins: Inspection) -> Inspection {
+    if ins.format == Format::PeOther {
+        ins.bits = match ins.arch {
+            Arch::X86_64 | Arch::Aarch64 => 64,
+            Arch::I386 | Arch::Arm => 32,
+            _ => 0,
+        };
+    }
+    if ins.route != Route::Deny {
+        let descriptor = route_descriptor(ins.format.spec_str(), ins.arch.spec_str(), ins.bits);
+        if descriptor.route != ins.route {
+            ins.reason = format!(
+                "incoherent header: {} {} at {} bits does not cohere \
+                 (descriptor denies as unsupported-arch); refusing to route",
+                ins.format, ins.arch, ins.bits
+            );
+            ins.route = Route::Deny;
+            ins.reason_code = ReasonCode::UnsupportedArch;
+            ins.slice_offset = None;
+        }
+    }
+    ins
+}
+
 fn inspect_inner(b: &[u8]) -> Inspection {
+    cohere_inspection(inspect_magic(b))
+}
+
+fn inspect_magic(b: &[u8]) -> Inspection {
     if b.len() < 4 {
         // Too short for any magic we route. (A 2-byte "MZ" is not a
         // runnable DOS program either.)

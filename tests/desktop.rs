@@ -7,7 +7,7 @@ use std::process::Command;
 
 use universal_router::{
     escape_desktop_string, escape_exec_arg, mime_type_for_format, plan_desktop_entry,
-    route_descriptor, DesktopEntryOutcome, Route, LAUNCHER_PLACEHOLDER, SHARED_HANDLER_FILE_NAME,
+    route_descriptor, DesktopEntryOutcome, Route, LAUNCHER_NAME, SHARED_HANDLER_FILE_NAME,
 };
 
 fn planned(path: &str, format: &str, arch: &str, bits: u8) -> universal_router::DesktopEntryPlan {
@@ -38,14 +38,15 @@ fn wine_plan_entry_and_single_owned_file() {
         "{entry}"
     );
     assert!(entry.contains("Name=game\n"), "{entry}");
-    // Placeholder launcher, clearly marked, assumed argv shape.
-    assert!(LAUNCHER_PLACEHOLDER.contains("PLACEHOLDER"));
+    // Settled launcher name and argv contract (Joel 2026-12-30).
+    assert_eq!(LAUNCHER_NAME, "universal-launcher");
     assert!(
         entry.contains(&format!(
-            "Exec={LAUNCHER_PLACEHOLDER} --route wine -- /home/user/Games/game.exe %f\n"
+            "Exec={LAUNCHER_NAME} --exec /home/user/Games/game.exe -- %f\n"
         )),
         "{entry}"
     );
+    assert!(entry.contains("TryExec=universal-launcher\n"), "{entry}");
     assert!(
         entry.contains("MimeType=application/x-ms-dos-executable;\n"),
         "{entry}"
@@ -188,7 +189,7 @@ fn exec_escaping_spaces_percent_quotes_and_friends() {
     let plan = planned("/opt/My Games/100% \"Fun\".exe", "pe", "i386", 32);
     assert!(
         plan.desktop_entry.contains(&format!(
-            "Exec={LAUNCHER_PLACEHOLDER} --route wine -- \"/opt/My Games/100%% \\\"Fun\\\".exe\" %f\n"
+            "Exec={LAUNCHER_NAME} --exec \"/opt/My Games/100%% \\\"Fun\\\".exe\" -- %f\n"
         )),
         "{}",
         plan.desktop_entry
@@ -242,23 +243,23 @@ fn display_name_and_file_name_rules() {
 }
 
 #[test]
-fn plan_json_is_dry_run_and_flags_placeholder() {
+fn plan_json_is_dry_run_and_names_launcher() {
     let decision = route_descriptor("macho", "x86_64", 64);
     let json = plan_desktop_entry("/opt/App", &decision).to_json();
     for needle in [
         "\"dry_run\":true",
         "\"writes_performed\":false",
         "\"planned\":true",
-        "\"launcher_name_decided\":false",
+        "\"launcher_name_decided\":true",
         "\"xdg_env_resolved\":false",
         "\"route\":\"darling\"",
         "~/.local/share/applications/universal-app-",
-        "\"installable_as_is\":false",
+        "\"installable_as_is\":true",
         "\"mime_type\":\"application/x-mach-binary\"",
     ] {
         assert!(json.contains(needle), "{needle} missing from {json}");
     }
-    assert!(json.contains(LAUNCHER_PLACEHOLDER), "{json}");
+    assert!(json.contains(LAUNCHER_NAME), "{json}");
 }
 
 // ---- CLI (synthetic fixtures only, like tests/conformance.rs) ----
@@ -340,11 +341,8 @@ fn cli_desktop_entry_absolutises_relative_path() {
 fn router_never_plans_shared_or_mimeapps_files() {
     // Ownership regression: no format's plan touches the shared
     // handler, mime XML, or mimeapps.list (all installer's), and
-    // the canonical placeholder spelling is exact.
-    assert_eq!(
-        LAUNCHER_PLACEHOLDER,
-        "universal-launcher-PLACEHOLDER-UNDECIDED"
-    );
+    // the canonical launcher spelling is exact.
+    assert_eq!(LAUNCHER_NAME, "universal-launcher");
     assert_eq!(SHARED_HANDLER_FILE_NAME, "universal.desktop");
     for (path, format, arch, bits) in [
         ("/opt/tool", "elf", "x86_64", 64),

@@ -154,7 +154,7 @@ fn inspect_cmd(args: &[String]) -> ExitCode {
 
 /// Dry-run only: inspect, derive the §4 descriptor decision, and
 /// print the desktop-entry plan (or refusal). Writes nothing; the
-/// planned `Exec` launcher is a placeholder (open decision).
+/// planned `Exec` invokes `universal-launcher --exec`.
 fn desktop_entry_cmd(args: &[String]) -> ExitCode {
     let (path, json) = match parse_file_args("desktop-entry", args) {
         Some(v) => v,

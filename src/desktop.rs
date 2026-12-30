@@ -19,7 +19,7 @@
 //! therefore emits no `mimeapps.list` snippet. The per-binary
 //! filename can never collide with the shared handler name.
 //! Canonical spellings both crates must keep identical (no shared
-//! crate yet): [`LAUNCHER_PLACEHOLDER`], [`SHARED_HANDLER_FILE_NAME`],
+//! crate yet): [`LAUNCHER_NAME`], [`SHARED_HANDLER_FILE_NAME`],
 //! and the MIME mapping in [`mime_type_for_format`] (the installer's
 //! shared handler claims the foreign subset; `elf`'s
 //! `application/x-executable` is deliberately excluded there so
@@ -33,28 +33,25 @@
 //! decisions produce no entry and say why; so do inconsistent
 //! decisions and unusable paths.
 //!
-//! OPEN DECISION — launcher command name: no Universal launcher
-//! binary name or argv contract is settled yet (AI-SPEC names none).
-//! [`LAUNCHER_PLACEHOLDER`] is a clearly-marked placeholder, and the
-//! assumed argv shape
-//! `PLACEHOLDER --route <route> -- <binary> %f`
-//! (`%f` expands to a file opened through the MIME association, and
-//! to nothing when launched from a menu) is likewise provisional.
-//! Both must be replaced by the real contract before any plan is
-//! applied; plans carry `launcher_name_decided: false` in JSON so a
-//! consumer cannot mistake the placeholder for a settled name.
-//! Also undecided and therefore omitted from the entry: `Icon=`
-//! and `TryExec=` (a `TryExec` naming the placeholder would hide
-//! the entry until the real launcher exists).
+//! Launcher command (settled by Joel 2026-12-30): the binary is
+//! `universal-launcher` ([`LAUNCHER_NAME`]; the installer binary
+//! is `universal-installer`). Planned `Exec` lines use the
+//! launcher's real argv contract,
+//! `universal-launcher --exec <binary> -- %f`
+//! (`%f` expands to a file opened through the MIME association,
+//! passed as an app argument after `--`, and to nothing when
+//! launched from a menu); plans carry `launcher_name_decided: true`
+//! and `installable_as_is: true` in JSON (the entry works once
+//! `universal-launcher` is on PATH, which `TryExec=` guards).
+//! `Icon=` is still undecided and therefore omitted.
 
 use crate::{json_string, route_descriptor, Decision, FormatSource, Route};
 
-/// Placeholder launcher command used in planned `Exec` lines.
-///
-/// OPEN DECISION: this name is *not* settled — it exists only so a
-/// dry-run plan can show the shape of the entry. Do not install a
-/// plan, or ship a binary under this name, on its authority.
-pub const LAUNCHER_PLACEHOLDER: &str = "universal-launcher-PLACEHOLDER-UNDECIDED";
+/// Launcher command used in planned `Exec` lines. Settled by
+/// Joel 2026-12-30: launcher `universal-launcher`, installer
+/// `universal-installer`. Spelling must stay identical in
+/// universal-installer's `LAUNCHER_NAME`.
+pub const LAUNCHER_NAME: &str = "universal-launcher";
 
 /// Basename of the single shared handler `.desktop` the installer
 /// owns. Named here only so the non-collision is testable; the
@@ -137,14 +134,14 @@ impl DesktopEntryOutcome {
                 format!(
                     "{{\"dry_run\":true,\"writes_performed\":false,\"planned\":true,\
                      \"path\":{},\"route\":{},\"reason_code\":{},\"format_source\":{},\
-                     \"launcher_placeholder\":{},\"launcher_name_decided\":false,\
-                     \"installable_as_is\":false,\"xdg_env_resolved\":false,\"desktop_file_name\":{},\
+                     \"launcher\":{},\"launcher_name_decided\":true,\
+                     \"installable_as_is\":true,\"xdg_env_resolved\":false,\"desktop_file_name\":{},\
                      \"desktop_entry\":{},\"mime_type\":{},\"files\":{}}}",
                     json_string(&plan.binary_path),
                     json_string(plan.route.as_str()),
                     json_string(plan.reason_code.as_str()),
                     json_string(plan.format_source.as_str()),
-                    json_string(LAUNCHER_PLACEHOLDER),
+                    json_string(LAUNCHER_NAME),
                     json_string(&plan.desktop_file_name),
                     json_string(&plan.desktop_entry),
                     json_string(plan.mime_type),
@@ -391,12 +388,11 @@ pub fn plan_desktop_entry_with_format_source(
 
     let name = display_name(binary_path);
     let file_name = desktop_file_name(binary_path, &name);
-    // Assumed launcher argv (OPEN DECISION, see module docs):
-    // PLACEHOLDER --route <route> -- <binary> %f
+    // Launcher argv contract (see module docs):
+    // universal-launcher --exec <binary> -- %f
     let exec = format!(
-        "{} --route {} -- {} %f",
-        LAUNCHER_PLACEHOLDER,
-        decision.route.as_str(),
+        "{} --exec {} -- %f",
+        LAUNCHER_NAME,
         escape_exec_arg(binary_path)
     );
     let desktop_entry = format!(
@@ -405,6 +401,7 @@ pub fn plan_desktop_entry_with_format_source(
          Name={}\n\
          Comment={}\n\
          Exec={}\n\
+         TryExec=universal-launcher\n\
          Terminal=false\n\
          Categories=Utility;\n\
          MimeType={};\n\
@@ -413,10 +410,7 @@ pub fn plan_desktop_entry_with_format_source(
          X-Universal-Format={}\n\
          X-Universal-FormatSource={}\n",
         escape_desktop_string(&name),
-        escape_desktop_string(&format!(
-            "Run via Universal ({} route, placeholder launcher)",
-            decision.route
-        )),
+        escape_desktop_string(&format!("Run via Universal ({} route)", decision.route)),
         exec,
         mime,
         decision.route,
