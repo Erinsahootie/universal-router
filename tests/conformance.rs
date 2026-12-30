@@ -382,7 +382,7 @@ fn sniffed_headers_match_descriptor_vectors() {
     }
 }
 
-// ---- extension is never consulted (proposal only, not implemented) ----------
+// ---- .com extension rule (AI-SPEC §8, accepted) ---------------------------
 
 fn temp_fixture(name: &str, bytes: &[u8]) -> PathBuf {
     let path = std::env::temp_dir().join(format!(
@@ -404,23 +404,23 @@ fn cli_route(name: &str, bytes: &[u8]) -> (Option<i32>, String) {
 }
 
 #[test]
-fn filename_extension_never_routes() {
-    // AI-SPEC §4: "The router never consults file extension." A .COM
-    // has no magic, so unknown bytes named *.com still deny today;
-    // extension-based .COM routing is a proposal only
-    // (docs/com-extension-proposal.md), not implemented here.
+fn com_extension_routes_only_unknown_bytes() {
+    // AI-SPEC §8 (Joel + Erin accepted): the router core still
+    // never consults a filename, but the sniffer may assert
+    // com/none/16 for unknown bytes named *.com at a plausible
+    // .COM size, with extension provenance in the JSON. Full
+    // boundary coverage lives in tests/com_extension.rs.
     let (code, json) = cli_route("mystery.com", b"\xb8\x00\x4c\xcd\x21");
-    assert_eq!(code, Some(3), "{json}");
-    assert!(json.contains("\"route\":\"deny\""), "{json}");
-    assert!(
-        json.contains("\"reason_code\":\"unknown-format\""),
-        "{json}"
-    );
+    assert_eq!(code, Some(0), "{json}");
+    assert!(json.contains("\"route\":\"dos\""), "{json}");
+    assert!(json.contains("\"reason_code\":\"dos-binary\""), "{json}");
+    assert!(json.contains("\"format_source\":\"extension\""), "{json}");
 
     // Magic wins over a misleading extension, in both directions.
     let (code, json) = cli_route("actually-elf.com", &elf(62, 2));
     assert_eq!(code, Some(0), "{json}");
     assert!(json.contains("\"route\":\"native\""), "{json}");
+    assert!(json.contains("\"format_source\":\"magic\""), "{json}");
 
     let (code, json) = cli_route("actually-pe-i386.com", &pe(0x014c, 0x10b));
     assert_eq!(code, Some(0), "{json}");

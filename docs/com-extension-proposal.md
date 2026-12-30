@@ -1,11 +1,37 @@
-# Proposal only: `.COM` extension hint (NOT implemented)
+# `.COM` extension routing (accepted and implemented)
 
-Status: **proposal for a future spec round. Nothing in this document
-is implemented.** `universal-router` never consults the filename
-extension today (AI-SPEC §4, `universal-specs`): unknown bytes named
-`game.com` route `deny` / `unknown-format`, and magic always wins
-over a misleading extension. Pinned by
-`tests/conformance.rs::filename_extension_never_routes`.
+Status: **accepted by Joel + Erin (AI-SPEC §8) and implemented in
+the sniffer.** This document was the proposal; the decision went
+further than its recommended option 2 — the extension routes
+without a router-side confirmation prompt, and guardian's §5
+defaults are the gate, unchanged. As implemented in
+`universal-router`:
+
+- The router core (`route_descriptor`) never consults a filename.
+  Only the sniffer (`inspect_named`, used by the CLI) may emit
+  `com`/`none`/16, iff **no known magic matched**, the filename
+  extension is `.com` (case-insensitive, non-empty stem), and the
+  file size is **1..=65280 bytes**. It then routes
+  `dos`/`dos-binary`.
+- **Magic wins, always.** ELF/PE/Mach-O/MZ bytes named `*.com`
+  keep their sniffed route; malformed known-magic headers still
+  deny and are never reinterpreted as `.COM`.
+- **Provenance is recorded honestly.** Inspection JSON, desktop
+  plan JSON, and the planned entry
+  (`X-Universal-FormatSource`) carry `format_source: "extension"`
+  for these verdicts, vs `"magic"` for header-proved formats.
+- **Documented risk:** a `.COM` has no magic, so the bytes are
+  not verified as code — renamed text named `*.com` within the
+  size bound routes `dos` too. The provenance flag is what
+  guardian prompts and audit logs must key on; the route alone
+  does not claim detection.
+- Empty or oversize (>65280) `.com` files and extensionless
+  unknowns deny as `unknown-format`. `inspect_bytes` (no
+  filename) never emits `com`.
+- Pinned by `tests/com_extension.rs` and
+  `tests/conformance.rs::com_extension_routes_only_unknown_bytes`.
+
+The original proposal follows for the record.
 
 ## Problem
 

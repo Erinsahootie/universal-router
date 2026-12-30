@@ -11,6 +11,7 @@
 //! | Mach-O 64 thin, x86_64             | `Darling`  |
 //! | Mach-O fat with an x86_64 slice    | `Darling` (slice offset reported) |
 //! | DOS MZ with no PE signature        | `Dos`      |
+//! | No known magic, `*.com` name, 1..=65280 bytes | `Dos` (extension-sourced, see below) |
 //! | Recognised format, wrong arch      | `VmLater` (denied now, VM is a later round) |
 //! | Unknown or malformed/truncated     | `Deny`     |
 //!
@@ -22,15 +23,48 @@
 //! `spec_str()`, and [`route_descriptor`] is the pure §4 router over
 //! descriptor strings, accepting the guardian/engine aliases (`mz`,
 //! `mach-o`, `amd64`, `arm64`, `i8086`) and normalising them.
-//! A `.COM` has no magic, so the byte sniffer never guesses one
-//! (§4 rule 6); `com` reaches the router as a descriptor only.
+//! The router core never consults a filename. The one accepted
+//! exception (Joel + Erin, AI-SPEC §8) lives in the *sniffer*:
+//! [`inspect_named`] may emit a `com`/`none`/16 descriptor iff no
+//! known magic matched, the filename extension is `.com`
+//! (case-insensitive), and the file size is 1..=65280 bytes. A
+//! `.COM` has no magic, so those bytes are not verified as code —
+//! a renamed text file routes `dos` too, a documented risk the
+//! guardian's §5 defaults still gate. Provenance is recorded
+//! honestly in [`Inspection::format_source`] (`"extension"`, vs
+//! `"magic"` for header-proved formats) and in every JSON output,
+//! so no consumer can mistake an extension assertion for detection.
+//! [`inspect_bytes`] takes no filename and therefore never emits
+//! `com`.
 //!
-//! Detection is by magic + header parse only. Nothing here executes,
-//! loads, or trusts the inspected bytes beyond reading fixed header fields,
-//! and every read is bounds-checked: truncated input yields `Deny`, never
-//! a panic. std-only, no dependencies.
+//! Detection is otherwise by magic + header parse only. Nothing
+//! here executes, loads, or trusts the inspected bytes beyond
+//! reading fixed header fields, and every read is bounds-checked:
+//! truncated input yields `Deny`, never a panic. std-only, no
+//! dependencies.
+//!
+//! [`desktop`] adds dry-run desktop-integration prep: given a binary
+//! path and its route decision it *plans* the per-binary freedesktop
+//! `.desktop` entry content, writing nothing. Shared files (dirs,
+//! the single `universal.desktop` handler, mime XML, `mimeapps.list`
+//! defaults) are universal-installer's to place/write. The launcher
+//! command in the planned `Exec` line is a clearly-marked
+//! placeholder — its real name/argv are an open decision.
 
 use std::fmt;
+
+pub mod desktop;
+
+pub use desktop::{
+    escape_desktop_string, escape_exec_arg, mime_type_for_format, plan_desktop_entry,
+    plan_desktop_entry_with_format_source, DesktopEntryOutcome, DesktopEntryPlan, PlannedFile,
+    LAUNCHER_PLACEHOLDER, SHARED_HANDLER_FILE_NAME,
+};
+
+/// Largest plausible DOS `.COM` image: one 64 KiB segment minus the
+/// 256-byte PSP (`0xFF00`). The extension-sourced sniffer rule
+/// (AI-SPEC §8) accepts sizes 1..=[`COM_MAX_SIZE`] only.
+pub const COM_MAX_SIZE: u64 = 65_280;
 
 /// Executable container format, as far as the header proves it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,8 +82,10 @@ pub enum Format {
     MachOFat64,
     /// `MZ` with no PE signature at `e_lfanew`.
     DosMz,
-    /// DOS `.COM`: no magic exists, so this is descriptor-only; the
-    /// byte sniffer never produces it.
+    /// DOS `.COM`: no magic exists. Produced only by the
+    /// extension-sourced sniffer rule in [`inspect_named`]
+    /// (provenance [`FormatSource::Extension`]), or asserted by a
+    /// caller as a descriptor; never proved by the bytes.
     Com,
     Unknown,
     /// A known magic whose header is truncated or inconsistent.
@@ -91,6 +127,43 @@ impl Format {
 }
 
 impl fmt::Display for Format {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Provenance of a format verdict: how the format is known, stated
+/// honestly so an assertion is never dressed up as detection.
+/// Serialised as `format_source` in inspection and desktop-plan
+/// JSON (and `X-Universal-FormatSource` in planned entries).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormatSource {
+    /// Proved by magic bytes + header parse (including a known
+    /// magic whose header then proved malformed).
+    Magic,
+    /// Asserted from the `.com` filename extension alone, under
+    /// the AI-SPEC §8 sniffer rule; the bytes proved nothing.
+    Extension,
+    /// Asserted by a caller-supplied descriptor
+    /// ([`route_descriptor`] / [`plan_desktop_entry`]); this crate
+    /// did not inspect the file.
+    Descriptor,
+    /// No format was established (unknown bytes).
+    None,
+}
+
+impl FormatSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FormatSource::Magic => "magic",
+            FormatSource::Extension => "extension",
+            FormatSource::Descriptor => "descriptor",
+            FormatSource::None => "none",
+        }
+    }
+}
+
+impl fmt::Display for FormatSource {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }
@@ -382,6 +455,10 @@ pub fn route_descriptor(format: &str, arch: &str, bits: u8) -> Decision {
 pub struct Inspection {
     pub format: Format,
     pub arch: Arch,
+    /// How `format` is known: `magic` for header-proved formats,
+    /// `extension` for the §8 `.com` assertion, `none` when no
+    /// format was established.
+    pub format_source: FormatSource,
     pub route: Route,
     /// Descriptor bits (§4): 16, 32, 64, or 0 when unknown/none.
     pub bits: u8,
@@ -422,6 +499,14 @@ impl Inspection {
         Inspection {
             format,
             arch,
+            // Magic-proved by construction here; the one
+            // extension-sourced verdict overrides this after
+            // construction (see `inspect_named`).
+            format_source: if format == Format::Unknown {
+                FormatSource::None
+            } else {
+                FormatSource::Magic
+            },
             route,
             bits,
             reason_code,
@@ -443,12 +528,13 @@ impl Inspection {
             s.push_str(&format!("\"path\":{},", json_string(p)));
         }
         s.push_str(&format!(
-            "\"format\":{},\"arch\":{},\"spec_format\":{},\"spec_arch\":{},\"bits\":{},\"route\":{},\"routable\":{},\"reason_code\":{},\"reason\":{},\"file_size\":{}",
+            "\"format\":{},\"arch\":{},\"spec_format\":{},\"spec_arch\":{},\"bits\":{},\"format_source\":{},\"route\":{},\"routable\":{},\"reason_code\":{},\"reason\":{},\"file_size\":{}",
             json_string(self.format.as_str()),
             json_string(&self.arch.to_string()),
             json_string(self.format.spec_str()),
             json_string(self.arch.spec_str()),
             self.bits,
+            json_string(self.format_source.as_str()),
             json_string(self.route.as_str()),
             self.is_routable(),
             json_string(self.reason_code.as_str()),
@@ -470,7 +556,7 @@ impl Inspection {
     }
 }
 
-fn json_string(s: &str) -> String {
+pub(crate) fn json_string(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
     for c in s.chars() {
@@ -845,12 +931,96 @@ fn inspect_macho_fat(b: &[u8], is64: bool, big_endian: bool) -> Inspection {
     ins
 }
 
-/// Inspect a header (or whole file) and decide its route. Never panics on
-/// arbitrary input; anything unrecognised or truncated is `Route::Deny`.
+/// Inspect a header (or whole file) and decide its route, by magic
+/// only: with no filename there is no `.com` assertion, so this
+/// never emits [`Format::Com`]. Never panics on arbitrary input;
+/// anything unrecognised or truncated is `Route::Deny`.
 pub fn inspect_bytes(b: &[u8]) -> Inspection {
     let mut ins = inspect_inner(b);
     ins.file_size = b.len() as u64;
     ins
+}
+
+/// True iff the basename of `name` carries a `.com` extension
+/// (case-insensitive) with a non-empty stem: `game.com` and
+/// `GAME.COM` yes; `.com`, `game.com.exe`, and a `.com` directory
+/// component (`game.com/save`) no.
+fn has_com_extension(name: &str) -> bool {
+    let base = name.rsplit('/').next().unwrap_or("");
+    match base.rfind('.') {
+        Some(i) => i > 0 && base[i + 1..].eq_ignore_ascii_case("com"),
+        None => false,
+    }
+}
+
+/// True iff `b` starts with a magic this sniffer recognises, even
+/// one too short to route on (a bare 2-byte `MZ`). Such bytes are
+/// never reinterpreted as `.COM`: magic wins over the extension,
+/// and a malformed known-magic header still denies.
+fn known_magic_matched(b: &[u8]) -> bool {
+    if b.starts_with(b"MZ") {
+        return true;
+    }
+    matches!(
+        b.get(..4),
+        Some(
+            [0x7f, b'E', b'L', b'F']
+                | [0xcf, 0xfa, 0xed, 0xfe]
+                | [0xfe, 0xed, 0xfa, 0xcf]
+                | [0xce, 0xfa, 0xed, 0xfe]
+                | [0xfe, 0xed, 0xfa, 0xce]
+                | [0xca, 0xfe, 0xba, 0xbe]
+                | [0xbe, 0xba, 0xfe, 0xca]
+                | [0xca, 0xfe, 0xba, 0xbf]
+                | [0xbf, 0xba, 0xfe, 0xca]
+        )
+    )
+}
+
+/// Inspect a named file: magic first, exactly as [`inspect_bytes`],
+/// plus the one accepted extension rule (AI-SPEC §8, Joel + Erin).
+/// Iff no known magic matched, `file_name` ends in `.com`
+/// (case-insensitive), and `file_size` is 1..=[`COM_MAX_SIZE`],
+/// the sniffer emits `com`/`none`/16 and routes `dos` /
+/// `dos-binary`, with [`FormatSource::Extension`] provenance. The
+/// router core ([`route_descriptor`]) is unchanged and still never
+/// sees a filename; guardian gating is likewise unchanged.
+///
+/// `file_size` is the real size of the file (the CLI takes it from
+/// metadata); `b` may be a header window, since the size bound is
+/// checked against `file_size`, not the window length. The bytes
+/// of a `.COM` prove nothing — renamed text routes `dos` under
+/// this rule, which is why the provenance flag, not the route, is
+/// what downstream audit and guardian prompts must key on. An
+/// empty or oversize `.com`, an extensionless unknown, and any
+/// known-magic file (whatever it is named) keep their magic-only
+/// verdict: unknown denies as `unknown-format`.
+pub fn inspect_named(file_name: Option<&str>, b: &[u8], file_size: u64) -> Inspection {
+    let mut ins = inspect_inner(b);
+    ins.file_size = file_size;
+    if ins.format != Format::Unknown || known_magic_matched(b) {
+        return ins;
+    }
+    if !file_name.is_some_and(has_com_extension) {
+        return ins;
+    }
+    if !(1..=COM_MAX_SIZE).contains(&file_size) {
+        ins.reason = format!(
+            "unrecognised magic; .com extension not accepted at size {file_size} \
+             (a .COM image is 1..={COM_MAX_SIZE} bytes); refusing to route"
+        );
+        return ins;
+    }
+    let mut com = Inspection::new(
+        Format::Com,
+        Arch::None,
+        Route::Dos,
+        "DOS .COM asserted from .com filename extension (no magic exists; \
+         bytes not verified as code): route to DOS emulator",
+    );
+    com.format_source = FormatSource::Extension;
+    com.file_size = file_size;
+    com
 }
 
 fn inspect_inner(b: &[u8]) -> Inspection {

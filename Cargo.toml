@@ -3,7 +3,7 @@ name = "universal-router"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "Detect executable format/architecture and route it: ELF native, PE to Wine, Mach-O to Darling, DOS MZ to a DOS emulator; unknown or wrong-arch is denied or deferred to a future VM."
+description = "Detect executable format/architecture and route it: ELF native, PE to Wine, Mach-O to Darling, DOS MZ and extension-asserted .COM to a DOS emulator; unknown or wrong-arch is denied or deferred to a future VM."
 
 # std-only by design: no dependencies.
 [dependencies]
