@@ -4,6 +4,8 @@
 //! Exit codes: 0 = routable (native/wine/darling/dos) / entry planned,
 //! 3 = recognised-but-not-routable or unknown (deny / vm-later) /
 //! entry refused, 1 = usage or I/O error.
+//! Headless: the JSON report and desktop-entry plan are consumed by
+//! the launcher and surfaced in the desktop UI.
 
 use std::env;
 use std::fs::File;
@@ -39,6 +41,7 @@ EXIT CODES:
     3  not routable (deny, vm-later) / desktop entry refused
     1  usage or I/O error";
 
+/// CLI entry point: parse arguments, dispatch, set the exit code. Headless; output is consumed by the launcher and GUI.
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -110,6 +113,7 @@ fn inspect_path(path: &str) -> Result<Inspection, ExitCode> {
     Ok(inspect_named(Some(path), &buf, file_size))
 }
 
+/// Run the `inspect` subcommand and print the report (JSON for the UI, or human text).
 fn inspect_cmd(args: &[String]) -> ExitCode {
     let (path, json) = match parse_file_args("inspect", args) {
         Some(v) => v,

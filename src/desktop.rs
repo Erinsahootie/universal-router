@@ -33,7 +33,7 @@
 //! decisions produce no entry and say why; so do inconsistent
 //! decisions and unusable paths.
 //!
-//! Launcher command (settled by Joel 2026-12-30): the binary is
+//! Launcher command (settled 2026-12-30): the binary is
 //! `universal-launcher` ([`LAUNCHER_NAME`]; the installer binary
 //! is `universal-installer`). Planned `Exec` lines use the
 //! launcher's real argv contract,
@@ -48,7 +48,7 @@
 use crate::{json_string, route_descriptor, Decision, FormatSource, Route};
 
 /// Launcher command used in planned `Exec` lines. Settled by
-/// Joel 2026-12-30: launcher `universal-launcher`, installer
+/// Direction (2026-12-30): launcher `universal-launcher`, installer
 /// `universal-installer`. Spelling must stay identical in
 /// universal-installer's `LAUNCHER_NAME`.
 pub const LAUNCHER_NAME: &str = "universal-launcher";

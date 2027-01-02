@@ -29,7 +29,7 @@ the pure §4 router over descriptor strings and normalises the
 guardian/engine aliases (`mz`/`com` + `i8086`/`i386` -> `dos`,
 `mach-o` + `arm64` -> `vm-later`, `amd64` -> `x86_64`). The
 router core never consults a filename. The one accepted
-exception (AI-SPEC §8, Joel + Erin) is in the sniffer:
+exception (AI-SPEC §8, the maintainers) is in the sniffer:
 `inspect_named` may emit `com`/`none`/16 iff no known magic
 matched, the extension is `.com` (case-insensitive), and the
 size is 1..=65280 bytes, routing `dos`/`dos-binary`. A `.COM`
@@ -119,7 +119,7 @@ let decision = universal_router::inspect_bytes(&bytes);
 assert!(decision.is_routable()); // or check decision.route / .reason
 ```
 
-## License
+## Licence
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
 
@@ -148,7 +148,7 @@ provenance. XDG
 environment variables are not resolved — plan paths are the `~/...`
 defaults for whoever eventually applies a plan.
 
-**Launcher name settled (Joel, 2026-12-30):** the launcher binary
+**Launcher name settled (2026-12-30):** the launcher binary
 is `universal-launcher`, the installer `universal-installer`.
 Planned `Exec` lines invoke `universal-launcher --exec <binary>
 -- %f` (the launcher's real argv contract; `%f` rides after `--`
@@ -161,7 +161,7 @@ undecided and omitted.
 One owner per file; no duplicated or contradictory generation.
 Canonical spellings are identical in both crates (no shared crate
 yet — changing one side means changing the other, tests pin them):
-launcher `universal-launcher` (settled by Joel 2026-12-30;
+launcher `universal-launcher` (settled 2026-12-30;
 installer `universal-installer`), shared
 handler `universal.desktop`, foreign MIME types
 `application/x-ms-dos-executable` (pe/mz-dos/com) +
@@ -177,5 +177,9 @@ their system default.
 | `~/.local/share/mime/packages/universal.xml` | **installer** | Planned + written by `apply`; mirrors router MIME mapping (foreign only) |
 | `~/.config/mimeapps.list` defaults | **installer** | Data only (`mimeapps_defaults`, `applied:false`) + `xdg-mime default universal.desktop …` in `commands_not_run`; apply never writes/merges it, router emits no snippet |
 | Shared dirs (applications, mime/packages, containers, prefixes, config) | **installer** | Planned + created by `apply` |
-| Launcher name/argv | **settled 2026-12-30 (Joel)** | `universal-launcher --exec <binary> -- %f` per-binary, `universal-launcher --exec %f` shared; plans `installable_as_is:true`, `TryExec=universal-launcher`; icon still undecided, `Icon=` omitted |
+| Launcher name/argv | **settled 2026-12-30 (maintainers)** | `universal-launcher --exec <binary> -- %f` per-binary, `universal-launcher --exec %f` shared; plans `installable_as_is:true`, `TryExec=universal-launcher`; icon still undecided, `Icon=` omitted |
 
+## Documentation
+
+- Project documentation: see the `docs/` directory.
+- [Style guide](docs/STYLE.md) — design, documentation, and code style for this project family.

@@ -38,7 +38,7 @@ fn wine_plan_entry_and_single_owned_file() {
         "{entry}"
     );
     assert!(entry.contains("Name=game\n"), "{entry}");
-    // Settled launcher name and argv contract (Joel 2026-12-30).
+    // Settled launcher name and argv contract (2026-12-30).
     assert_eq!(LAUNCHER_NAME, "universal-launcher");
     assert!(
         entry.contains(&format!(

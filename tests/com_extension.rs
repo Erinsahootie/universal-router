@@ -1,4 +1,4 @@
-//! AI-SPEC §8 `.COM` extension rule (Joel + Erin accepted): the
+//! AI-SPEC §8 `.COM` extension rule (the maintainers accepted): the
 //! sniffer — not the router core — may emit `com`/`none`/16 iff no
 //! known magic matched, the filename extension is `.com`
 //! (case-insensitive), and the size is 1..=65280 bytes. Provenance

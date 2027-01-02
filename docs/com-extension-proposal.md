@@ -1,6 +1,6 @@
 # `.COM` extension routing (accepted and implemented)
 
-Status: **accepted by Joel + Erin (AI-SPEC §8) and implemented in
+Status: **accepted by the maintainers (AI-SPEC §8) and implemented in
 the sniffer.** This document was the proposal; the decision went
 further than its recommended option 2 — the extension routes
 without a router-side confirmation prompt, and guardian's §5
@@ -50,7 +50,7 @@ assertion for a real file.
    files only run when some other component asserts the descriptor.
    Cost: double-clicking a `.COM` in a file manager does nothing.
 2. **Extension as a hint plus explicit user confirmation
-   (recommended, if Erin/the spec round wants `.COM` at all).**
+   (recommended, if the spec round wants `.COM` at all).**
    The extension never routes by itself; it only offers the user a
    "treat as DOS .COM?" prompt, and only for otherwise-unknown
    bytes. See guardrails below.
@@ -89,7 +89,7 @@ assertion for a real file.
 
 ## Decision needed
 
-Erin / specs lane: adopt option 1 or 2, and if 2, the size cap and
+Specs lane: adopt option 1 or 2, and if 2, the size cap and
 prompt wording. Guardian lane: the `ask` verdict for
 extension-asserted `com`. Until then: **do not implement**; unknown
 bytes deny whatever they are named.

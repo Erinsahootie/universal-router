@@ -405,7 +405,7 @@ fn cli_route(name: &str, bytes: &[u8]) -> (Option<i32>, String) {
 
 #[test]
 fn com_extension_routes_only_unknown_bytes() {
-    // AI-SPEC §8 (Joel + Erin accepted): the router core still
+    // AI-SPEC §8 (the maintainers accepted): the router core still
     // never consults a filename, but the sniffer may assert
     // com/none/16 for unknown bytes named *.com at a plausible
     // .COM size, with extension provenance in the JSON. Full

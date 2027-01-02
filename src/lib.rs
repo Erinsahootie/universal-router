@@ -24,7 +24,7 @@
 //! descriptor strings, accepting the guardian/engine aliases (`mz`,
 //! `mach-o`, `amd64`, `arm64`, `i8086`) and normalising them.
 //! The router core never consults a filename. The one accepted
-//! exception (Joel + Erin, AI-SPEC §8) lives in the *sniffer*:
+//! exception (the maintainers, AI-SPEC §8) lives in the *sniffer*:
 //! [`inspect_named`] may emit a `com`/`none`/16 descriptor iff no
 //! known magic matched, the filename extension is `.com`
 //! (case-insensitive), and the file size is 1..=65280 bytes. A
@@ -49,8 +49,10 @@
 //! the single `universal.desktop` handler, mime XML, `mimeapps.list`
 //! defaults) are universal-installer's to place/write. The launcher
 //! command in the planned `Exec` line is `universal-launcher`
-//! (settled by Joel 2026-12-30; installer is
+//! (settled 2026-12-30; installer is
 //! `universal-installer`).
+//! Headless: the JSON report and desktop-entry plan are consumed by
+//! the launcher and surfaced in the desktop UI.
 
 use std::fmt;
 
@@ -94,6 +96,7 @@ pub enum Format {
 }
 
 impl Format {
+    /// Stable string form used in JSON reports and the UI.
     pub fn as_str(self) -> &'static str {
         match self {
             Format::Elf64 => "elf64",
@@ -154,6 +157,7 @@ pub enum FormatSource {
 }
 
 impl FormatSource {
+    /// Stable string form used in JSON reports and the UI.
     pub fn as_str(self) -> &'static str {
         match self {
             FormatSource::Magic => "magic",
@@ -188,6 +192,7 @@ pub enum Arch {
 }
 
 impl Arch {
+    /// Stable string form used in JSON reports and the UI.
     pub fn as_str(self) -> &'static str {
         match self {
             Arch::X86_64 => "x86_64",
@@ -236,6 +241,7 @@ pub enum Route {
 }
 
 impl Route {
+    /// Stable string form used in JSON reports and the UI.
     pub fn as_str(self) -> &'static str {
         match self {
             Route::Native => "native",
@@ -247,6 +253,7 @@ impl Route {
         }
     }
 
+    /// Whether this result may proceed to an engine launch plan.
     pub fn is_routable(self) -> bool {
         matches!(
             self,
@@ -274,6 +281,7 @@ pub enum ReasonCode {
 }
 
 impl ReasonCode {
+    /// Stable string form used in JSON reports and the UI.
     pub fn as_str(self) -> &'static str {
         match self {
             ReasonCode::NativeElf => "native-elf",
@@ -478,6 +486,7 @@ pub struct Inspection {
 }
 
 impl Inspection {
+    /// Construct a new value with the given fields.
     fn new(format: Format, arch: Arch, route: Route, reason: impl Into<String>) -> Self {
         // Bits/reason_code derive from the same §4 table the pure
         // descriptor router uses, so sniffed and descriptor decisions
@@ -518,6 +527,7 @@ impl Inspection {
         }
     }
 
+    /// Whether this result may proceed to an engine launch plan.
     pub fn is_routable(&self) -> bool {
         self.route.is_routable()
     }
@@ -557,6 +567,7 @@ impl Inspection {
     }
 }
 
+/// Render a string as a quoted, escaped JSON string.
 pub(crate) fn json_string(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
@@ -577,6 +588,7 @@ pub(crate) fn json_string(s: &str) -> String {
 
 // ---- bounds-checked little/big-endian reads --------------------------------
 
+/// Read a 16-bit integer at an offset, honouring byte order.
 fn u16_at(b: &[u8], off: usize, big_endian: bool) -> Option<u16> {
     let s = b.get(off..off.checked_add(2)?)?;
     let a = [s[0], s[1]];
@@ -587,6 +599,7 @@ fn u16_at(b: &[u8], off: usize, big_endian: bool) -> Option<u16> {
     })
 }
 
+/// Read a 32-bit integer at an offset, honouring byte order.
 fn u32_at(b: &[u8], off: usize, big_endian: bool) -> Option<u32> {
     let s = b.get(off..off.checked_add(4)?)?;
     let a = [s[0], s[1], s[2], s[3]];
@@ -597,6 +610,7 @@ fn u32_at(b: &[u8], off: usize, big_endian: bool) -> Option<u32> {
     })
 }
 
+/// Read a 64-bit integer at an offset, honouring byte order.
 fn u64_at(b: &[u8], off: usize, big_endian: bool) -> Option<u64> {
     let s = b.get(off..off.checked_add(8)?)?;
     let mut a = [0u8; 8];
@@ -627,6 +641,7 @@ const CPU_ARCH_ABI64: u32 = 0x0100_0000;
 const CPU_TYPE_X86_64: u32 = CPU_ARCH_ABI64 | CPU_TYPE_X86; // 0x0100_0007
 const CPU_TYPE_ARM64: u32 = CPU_ARCH_ABI64 | CPU_TYPE_ARM; // 0x0100_000c
 
+/// Map an ELF `e_machine` value to the router architecture.
 fn arch_from_elf_machine(m: u16) -> Arch {
     match m {
         0 => Arch::None,
@@ -638,6 +653,7 @@ fn arch_from_elf_machine(m: u16) -> Arch {
     }
 }
 
+/// Map a PE machine type to the router architecture.
 fn arch_from_pe_machine(m: u16) -> Arch {
     match m {
         0 => Arch::None, // IMAGE_FILE_MACHINE_UNKNOWN
@@ -649,6 +665,7 @@ fn arch_from_pe_machine(m: u16) -> Arch {
     }
 }
 
+/// Map a Mach-O CPU type to the router architecture.
 fn arch_from_cpu_type(c: u32) -> Arch {
     match c {
         0 => Arch::None,
@@ -662,6 +679,7 @@ fn arch_from_cpu_type(c: u32) -> Arch {
 
 // ---- per-format inspection --------------------------------------------------
 
+/// Build a deny inspection for malformed input, naming the defect.
 fn malformed(what: &str) -> Inspection {
     Inspection::new(
         Format::Malformed,
@@ -671,6 +689,7 @@ fn malformed(what: &str) -> Inspection {
     )
 }
 
+/// Inspect ELF header bytes and decide the route.
 fn inspect_elf(b: &[u8]) -> Inspection {
     // e_ident: magic(4) EI_CLASS(1) EI_DATA(1) EI_VERSION(1) ...
     let class = match b.get(4) {
@@ -718,6 +737,7 @@ fn inspect_elf(b: &[u8]) -> Inspection {
     ins
 }
 
+/// Inspect MZ/DOS header bytes and decide the route.
 fn inspect_mz(b: &[u8]) -> Inspection {
     // DOS header is 64 bytes; e_lfanew (u32 LE) sits at 0x3c. A shorter
     // MZ file, or one whose e_lfanew does not point at "PE\0\0", is DOS.
@@ -793,6 +813,7 @@ fn inspect_mz(b: &[u8]) -> Inspection {
     ins
 }
 
+/// Inspect a thin Mach-O header and decide the route.
 fn inspect_macho_thin(b: &[u8], is64: bool, big_endian: bool) -> Inspection {
     // mach_header: magic(4) cputype(4) cpusubtype(4) ...
     let cputype = match u32_at(b, 4, big_endian) {
@@ -834,6 +855,7 @@ fn inspect_macho_thin(b: &[u8], is64: bool, big_endian: bool) -> Inspection {
     ins
 }
 
+/// Inspect a fat Mach-O header and decide the route.
 fn inspect_macho_fat(b: &[u8], is64: bool, big_endian: bool) -> Inspection {
     // fat_header: magic(4) nfat_arch(4); then nfat_arch entries of
     // fat_arch (20 bytes) or fat64_arch (32 bytes), cputype first.
@@ -979,7 +1001,7 @@ fn known_magic_matched(b: &[u8]) -> bool {
 }
 
 /// Inspect a named file: magic first, exactly as [`inspect_bytes`],
-/// plus the one accepted extension rule (AI-SPEC §8, Joel + Erin).
+/// plus the one accepted extension rule (AI-SPEC §8, the maintainers).
 /// Iff no known magic matched, `file_name` ends in `.com`
 /// (case-insensitive), and `file_size` is 1..=[`COM_MAX_SIZE`],
 /// the sniffer emits `com`/`none`/16 and routes `dos` /
@@ -1068,10 +1090,12 @@ fn cohere_inspection(mut ins: Inspection) -> Inspection {
     ins
 }
 
+/// Inner inspection dispatch on the detected magic.
 fn inspect_inner(b: &[u8]) -> Inspection {
     cohere_inspection(inspect_magic(b))
 }
 
+/// Detect format from magic bytes and inspect accordingly.
 fn inspect_magic(b: &[u8]) -> Inspection {
     if b.len() < 4 {
         // Too short for any magic we route. (A 2-byte "MZ" is not a
